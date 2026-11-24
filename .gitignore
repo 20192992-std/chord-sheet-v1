@@ -1,0 +1,10 @@
+node_modules/
+client/dist/
+client/node_modules/
+server/node_modules/
+server/.env
+server/data/*.db
+server/data/*.db-*
+*.local
+.DS_Store
+npm-debug.log*
