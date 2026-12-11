@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
@@ -10,10 +12,14 @@ import authRouter from "../features/auth/routes";
 
 const DEV_ORIGIN = "http://localhost:5173";
 
+// `pnpm --filter server start` runs from the server folder, so the client build is one level up.
+const CLIENT_DIST = path.resolve(process.cwd(), "../client/dist");
+
 export function createApp() {
   const app = express();
 
   app.disable("x-powered-by");
+  app.set("trust proxy", 1); // Render sits behind a proxy (needed for secure cookies)
   app.use(helmet());
   app.use(cors({ origin: DEV_ORIGIN, credentials: true }));
   app.use(express.json({ limit: "128kb" }));
@@ -26,6 +32,18 @@ export function createApp() {
   app.use("/api/search", searchRouter);
   app.use("/api/import", importRouter);
   app.use("/api/auth", authRouter);
+
+  // Serve the built React app (after the API routes, before the 404 handler)
+  if (existsSync(CLIENT_DIST)) {
+    app.use(express.static(CLIENT_DIST));
+    app.use((req, res, next) => {
+      if (req.method !== "GET" || req.path.startsWith("/api")) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(CLIENT_DIST, "index.html"));
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found." });
