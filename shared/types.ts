@@ -9,6 +9,8 @@ export interface Song {
   original: string | null;
   created_at: string;
   updated_at: string;
+  owner_id?: number | null;
+  owner_name?: string | null;
 }
 
 export interface SongInput {
@@ -17,6 +19,17 @@ export interface SongInput {
   original_key: string | null;
   content: string;
   original: string | null;
+}
+
+export interface AuthUser {
+  id: number;
+  fullName: string;
+  email: string;
+  isAdmin: boolean;
+}
+
+export interface AuthResponse {
+  user: AuthUser | null;
 }
 
 export interface SongListResponse {
@@ -29,6 +42,8 @@ export interface SongbookSummary {
   created_at: string;
   updated_at: string;
   song_count: number;
+  owner_id?: number | null;
+  owner_name?: string | null;
 }
 
 export interface SongbookEntry {
@@ -45,6 +60,8 @@ export interface SongbookDetail {
   created_at: string;
   updated_at: string;
   songs: SongbookEntry[];
+  owner_id?: number | null;
+  owner_name?: string | null;
 }
 
 export interface SongbookListResponse {
@@ -55,8 +72,8 @@ export interface SongbookEntryResponse {
   entry: SongbookEntry;
 }
 
-export interface ActiveSongbookResponse {
-  songbook: SongbookSummary | null;
+export interface SongbookMembershipsResponse {
+  songbookIds: number[];
 }
 
 /** Only these fields ever leave the server for a search hit. */

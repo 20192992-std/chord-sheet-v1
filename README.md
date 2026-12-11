@@ -1,12 +1,12 @@
 # Chord Sheet
 
-A free chord-and-lyric sheet formatter. Paste a chart, see a clean lead sheet, transpose it, and save a PDF. No account, no cloud, everything stays in a local SQLite file.
+A free chord-and-lyric sheet formatter. Paste a chart, see a clean lead sheet, transpose it, and save a PDF. Browsing needs no account; log in to save songs and songbooks in Neon Postgres.
 
 ## Stack
 
 - `client/` — React 19 + TypeScript + Vite, React Router v7 (data mode)
-- `server/` — Express + TypeScript, better-sqlite3, zod
-- Root — npm workspaces, `concurrently` to run both dev servers
+- `server/` — Express + TypeScript, PostgreSQL (`pg`), zod
+- Root — pnpm workspace, `concurrently` to run both dev servers
 
 The client chrome uses Tailwind CSS v4 plus shadcn-style copy-in primitives (`client/src/components/ui`, themed to the app's own CSS variables) and lucide icons. Tailwind preflight is deliberately omitted so the hand-written chord-sheet and print CSS keeps working; only theme, utilities, and a small form-control reset are loaded.
 
@@ -17,11 +17,12 @@ Tavily web search is called only from the Express server. The API key never reac
 Requires Node.js 20+.
 
 ```bash
-npm install
+pnpm install
 cp server/.env.example server/.env
+neon link --project-id <project-id> --branch <branch-name>
 ```
 
-Open `server/.env` and set your Tavily key:
+The Neon CLI writes `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to the root `.env.local`; the server loads that file automatically. Open `server/.env` and set your Tavily key:
 
 ```
 TAVILY_API_KEY=tvly-your-key-here
@@ -33,23 +34,24 @@ Get a key at https://tavily.com. The library, editor, preview, transposition, an
 Then:
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 - Client: http://localhost:5173
 - Server: http://localhost:3001 (Vite proxies `/api` to it)
 
-The database is created automatically at `server/data/songs.db` and seeded with one short original demo song, "Paper Lanterns".
+The server applies Postgres schema migrations on startup and seeds an empty database with one short original demo song, "Paper Lanterns", plus public-domain hymns. To transfer an existing `server/data/songs.db`, run `pnpm migrate:sqlite` before starting the server. It preserves accounts, sessions, songs, songbooks, and entries, and refuses to merge into a Neon database that already contains app records. Run `pnpm seed:hymns` to add any missing hymns.
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Run Express and Vite together |
-| `npm test` | Vitest suites for chord parsing/PDF (client) and songbook store, URL safety, text extraction (server) |
-| `npm run typecheck` | TypeScript check, server then client |
-| `npm run build` | Production build of the client into `client/dist` |
-| `npm start` | Start the Express server only |
+| `pnpm dev` | Run Express and Vite together |
+| `pnpm migrate:sqlite` | Transfer the existing SQLite database to Neon Postgres |
+| `pnpm test` | Vitest suites for chord parsing/PDF (client) and songbook store, URL safety, text extraction (server) |
+| `pnpm typecheck` | TypeScript check, server then client |
+| `pnpm build` | Production build of the client into `client/dist` |
+| `pnpm start` | Start the Express server only |
 
 ## Routes
 
@@ -60,7 +62,7 @@ The database is created automatically at `server/data/songs.db` and seeded with 
 | `/song/:id/view` | Read-only two-column chord sheet with its own key switch; `?transpose=` and `?flats=1` apply a songbook entry's settings |
 | `/song/:id` | Edit an existing chart |
 | `/search` | Tavily results to find a chart elsewhere (title, domain, 200-char snippet) |
-| `/books` | All songbooks: create, rename, duplicate, delete, set active |
+| `/books` | All songbooks: create, rename, duplicate, delete |
 | `/books/:id` | Ordered set list with drag-to-reorder, per-song transpose/flats, PDF export |
 
 Search itself only returns links. Importing is a separate, explicit step: open a result's "Import to editor", fetch the page on the server, review the extracted text, then choose "Use this text". Nothing is fetched from search automatically and nothing is saved until you save the song. Search results are cached in memory for 10 minutes and the endpoint is rate-limited to 20 requests/minute.
@@ -80,7 +82,7 @@ The fetcher is deliberately narrow:
 
 ## Songbooks
 
-A songbook is an ordered set list for a gig. One book is marked active at a time; the active book shows in the tray under the header, and "Add to songbook" on the library cards and song page appends to it (same song can appear more than once). Each entry remembers its own transpose (−11 to +11) and sharp/flat preference, so a song can sit in a different key in different books.
+A songbook is a private ordered set list for a gig, visible only to its creator. "Add to songbook" on the library cards and song page opens a picker showing the creator's books that do not already contain the song. Each entry remembers its own transpose (−11 to +11) and sharp/flat preference, so a song can sit in a different key in different books.
 
 On `/books/:id`, drag rows by the handle or focus the handle and press Space, then the arrow keys. Reordering is saved immediately in one transaction. "Export PDF" can add a title page and a contents page with page numbers; every song starts on a new page with its saved transpose and respelling at the text size you pick (10 pt by default), and the list shows that size and page count for each song. Empty books disable export.
 
@@ -115,12 +117,13 @@ Content is limited to 50 KB per song.
 | --- | --- | --- |
 | `GET` | `/api/songs?q=` | List/search by title or artist |
 | `GET` | `/api/songs/:id` | One song |
+| `GET` | `/api/songs/:id/songbooks` | Ids of books that already contain the song |
 | `POST` | `/api/songs` | Create, zod-validated |
 | `PUT` | `/api/songs/:id` | Update |
 | `DELETE` | `/api/songs/:id` | Delete |
 | `GET` | `/api/search?q=` | Tavily results: `title`, `url`, `domain`, `snippet` only |
 | `POST` | `/api/import` | Fetch one public page `{url}` and return `{url, finalUrl, title, text, truncated}` |
-| `GET` | `/api/songbooks` | All books with song counts |
+| `GET` | `/api/songbooks` | The signed-in user's books with song counts |
 | `POST` | `/api/songbooks` | Create `{name}` |
 | `GET` | `/api/songbooks/:id` | Book with ordered songs |
 | `PUT` | `/api/songbooks/:id` | Rename `{name}` |
@@ -130,14 +133,12 @@ Content is limited to 50 KB per song.
 | `PUT` | `/api/songbooks/:id/order` | Reorder `{ids: entryId[]}` in one transaction |
 | `PATCH` | `/api/songbooks/:id/songs/:entryId` | Update `{transpose?, use_flats?}` |
 | `DELETE` | `/api/songbooks/:id/songs/:entryId` | Remove one entry |
-| `GET` | `/api/settings/active-songbook` | Current active book or `null` |
-| `PUT` | `/api/settings/active-songbook` | Set `{songbookId}` or `null` |
 
 Full Tavily page content is never stored or returned, and search results are never auto-imported. `/api/import` returns only the extracted text of a page you named, keeps nothing on disk, and never runs from search.
 
 ## PDF export
 
-"Save as PDF" builds an A4 lead sheet per song with jsPDF. The page uses 8 mm margins, two equal columns with a 5 mm gutter (or one wide column), and a borderless header with the title, artist, and key. The body is Courier at a selectable size (10 pt by default): each source line sits at its original columns, chord tokens on chord lines are bold blue, section labels are bold grey, and the footer carries a page number.
+"Save as PDF" builds an A4 lead sheet per song with jsPDF. The page uses 8 mm margins, two equal columns with a 5 mm gutter (or one wide column), and a borderless Helvetica title with the artist and key. Chart text uses jsPDF's built-in Helvetica (Arial-like) face at a selectable size (10 pt by default); chord positions are measured against the lyric line in the proportional face, and long lines wrap to the column width. Chord tokens on chord lines are bold blue, section labels are bold grey, and the footer carries a page number. The app UI uses locally bundled IBM Plex Sans and IBM Plex Mono fonts, covered by the SIL Open Font License in `client/src/assets/fonts/OFL.txt`.
 
 The PDF size keeps every song in a book at the same visual size. A line wider than the column is wrapped at the last space; a chord line and the lyric line under it are cut at the same column so they stay paired. A song that does not fit one page flows left column, right column, then continues on a new page with the header repeated. Columns break near the halfway point at a blank line or section boundary, never between a chord line and its lyric line or right after a section label. When the chart contains repeated labeled sections, the editor offers **Collapse repeated sections in PDF**, printing each once with an `(x2)` marker. The filename comes from the song title. `Ctrl+P` also prints the preview.
 
@@ -145,4 +146,4 @@ The editor's **PDF columns** and **PDF size** controls apply to its export only;
 
 ## Content note
 
-This app is a formatter for text you paste in. Search returns links only; importing a page is an explicit action where you name the URL and review the extracted text before saving. It does not ship copyrighted lyrics. The only seeded song is an original demo written for this project.
+This app is a formatter for text you paste in. Search returns links only; importing a page is an explicit action where you name the URL and review the extracted text before saving. It does not ship copyrighted lyrics: the seed data is one original demo song and public-domain hymns published before 1929.
